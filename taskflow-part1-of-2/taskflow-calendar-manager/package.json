@@ -1,0 +1,24 @@
+{
+  "name": "taskflow-calendar-manager",
+  "version": "1.0.0",
+  "private": true,
+  "description": "TaskFlow - professional task manager synced with Google Calendar, with an AI chat assistant for reminders. Scheduling is limited to 1 month ahead.",
+  "workspaces": [
+    "client",
+    "server"
+  ],
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "scripts": {
+    "setup": "npm install",
+    "dev": "concurrently -n server,client -c blue,magenta \"npm run dev -w server\" \"npm run dev -w client\"",
+    "build": "npm run build -w client",
+    "start": "npm run build && npm run serve",
+    "serve": "node server/src/index.js",
+    "test": "npm test -w server"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.5"
+  }
+}
