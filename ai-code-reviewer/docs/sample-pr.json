@@ -1,0 +1,16 @@
+{
+  "owner": "acme-shop",
+  "repo": "orders-api",
+  "number": 128,
+  "title": "Add order search endpoint and coupon support",
+  "body": "Adds `GET /orders` so support can find orders by status and customer name, and `POST /orders/:id/coupon` for the spring promotion.\n\n- new search endpoint with an audit log of search terms\n- coupon service (percent and fixed amount)\n- renamed `fmt.js` to `format.js` and added currency support\n- dashboard table now shows the customer name\n\nTested manually against the staging database.",
+  "state": "open",
+  "draft": false,
+  "author": { "login": "maya-chen" },
+  "baseRef": "main",
+  "headRef": "feature/order-search",
+  "headSha": "4b7d1e9a0c3f58d26e19ab7c0d4f3e8a15b6c2d9",
+  "commits": 4,
+  "htmlUrl": "https://github.com/acme-shop/orders-api/pull/128",
+  "labels": ["feature", "needs-review"]
+}
