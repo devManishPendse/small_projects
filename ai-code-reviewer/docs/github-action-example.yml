@@ -1,0 +1,64 @@
+# Example GitHub Actions workflow: ask a running PRPilot server to review every pull request.
+#
+# Copy this file to  .github/workflows/prpilot-review.yml  in the repository you want reviewed.
+#
+# You need:
+#   1. PRPilot running somewhere GitHub's runners can reach (a small VM, a container, or a tunnel -
+#      see "Exposing the webhook / API with a tunnel" in the PRPilot README). The server must have
+#      GITHUB_TOKEN (pull-requests:write) and, ideally, ANTHROPIC_API_KEY and ACCESS_TOKEN in server/.env.
+#   2. Two repository secrets (Settings -> Secrets and variables -> Actions):
+#        PRPILOT_URL    e.g. https://prpilot.example.com        (no trailing slash)
+#        PRPILOT_TOKEN  the same value as ACCESS_TOKEN on the server
+#
+# The runner itself needs no GitHub permissions: PRPilot posts the review with ITS OWN token.
+# The workflow always posts a plain COMMENT review so a bot never blocks or approves a merge.
+name: PRPilot review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prpilot-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    # skip drafts and PRs from forks (they cannot read secrets anyway)
+    if: ${{ !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Review the pull request with PRPilot
+        env:
+          PRPILOT_URL: ${{ secrets.PRPILOT_URL }}
+          PRPILOT_TOKEN: ${{ secrets.PRPILOT_TOKEN }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: |
+          set -euo pipefail
+
+          auth=()
+          if [ -n "${PRPILOT_TOKEN:-}" ]; then auth=(-H "Authorization: Bearer ${PRPILOT_TOKEN}"); fi
+
+          # 1. generate the review (findings + verdict + summary)
+          curl --fail-with-body -sS --max-time 600 -X POST "${PRPILOT_URL}/api/pr/review" \
+            -H 'Content-Type: application/json' "${auth[@]}" \
+            -d "$(jq -n --arg url "$PR_URL" '{url: $url}')" > review.json
+
+          echo "PRPilot verdict: $(jq -r .verdict review.json), findings: $(jq '.findings | length' review.json)"
+
+          # 2. post it as a COMMENT review (dryRun:false + confirm:true are both required by the API)
+          jq -n --arg url "$PR_URL" --slurpfile review review.json \
+            '{url: $url, dryRun: false, confirm: true, review: ($review[0] + {verdict: "comment"})}' > post.json
+
+          curl --fail-with-body -sS --max-time 120 -X POST "${PRPILOT_URL}/api/pr/post" \
+            -H 'Content-Type: application/json' "${auth[@]}" \
+            --data @post.json | jq '{posted, htmlUrl, degraded}'
+
+      # Optional: fail the check when PRPilot found a blocker (uncomment to enforce)
+      # - name: Fail on blockers
+      #   run: |
+      #     test "$(jq '[.findings[] | select(.severity == "blocker")] | length' review.json)" -eq 0
