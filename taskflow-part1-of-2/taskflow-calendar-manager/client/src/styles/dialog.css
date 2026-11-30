@@ -1,0 +1,29 @@
+.modal-backdrop { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; padding: var(--space-4); background: var(--scrim); animation: fade-in 140ms var(--ease); }
+.modal { display: flex; flex-direction: column; width: min(560px, 100%); max-height: min(760px, calc(100dvh - 32px)); border: 1px solid var(--border); border-radius: 16px; background: var(--surface); box-shadow: var(--shadow-lg); animation: modal-in 200ms var(--ease); }
+.modal:focus { outline: none; }
+.modal__header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-4) var(--space-5); border-bottom: 1px solid var(--border); }
+.modal__title { font-size: var(--text-lg); font-weight: 700; letter-spacing: -0.01em; }
+.modal__body { display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-5); overflow-y: auto; }
+.modal__footer { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3) var(--space-5); border-top: 1px solid var(--border); background: var(--surface-2); border-radius: 0 0 16px 16px; }
+.modal__spacer { flex: 1; }
+
+.form__fieldset { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; margin: 0; padding: 0; border: 0; }
+.form__row { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--space-4); }
+.form__row--wrap { flex-wrap: wrap; align-items: flex-start; }
+.form__row--wrap .field { flex: 1 1 200px; }
+.form__row--wrap .field:first-child { flex: 0 1 auto; }
+.form__grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3) var(--space-4); }
+.form__window-hint { margin-top: calc(var(--space-2) * -1); font-size: var(--text-xs); color: var(--text-3); }
+.field--switch { padding-bottom: 4px; }
+
+@keyframes fade-in { from { opacity: 0; } }
+@keyframes modal-in { from { opacity: 0; transform: translateY(8px) scale(0.985); } }
+
+@media (max-width: 640px) {
+  .modal-backdrop { align-items: end; padding: 0; }
+  .modal { width: 100%; max-height: 94dvh; border-radius: 16px 16px 0 0; border-bottom: 0; }
+  .modal__footer { border-radius: 0; padding-bottom: calc(var(--space-3) + env(safe-area-inset-bottom)); flex-wrap: wrap; }
+  .modal__header, .modal__body { padding-left: var(--space-4); padding-right: var(--space-4); }
+  .modal__footer { padding-left: var(--space-4); padding-right: var(--space-4); }
+  .form__row { flex-wrap: wrap; align-items: flex-start; }
+}
