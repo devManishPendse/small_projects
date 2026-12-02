@@ -1,172 +1,177 @@
-import test, { after } from 'node:test';
+// Run with: npm test  (Node's built-in test runner; always uses demo mode)
+import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { boot, makePdf, pdfForm, readSse } from '../testkit.js';
-import { MAX_UPLOAD_BYTES } from '../app.js';
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const samplePdf = fs.readFileSync(path.resolve(here, '../../docs/sample.pdf'));
+delete process.env.ANTHROPIC_API_KEY;
+delete process.env.ANTHROPIC_AUTH_TOKEN;
 
-// Booted at module level (top-level await) rather than in a `before` hook: hooks at the root are unreliable on Node 18.
-const ctx = await boot();
-let sample; // uploaded sample document
-after(async () => { await ctx.close(); });
+const { createApp } = await import('../app.js');
 
-const json = async (res) => ({ status: res.status, body: await res.json() });
-const ask = (id, body) =>
-  fetch(`${ctx.base}/api/documents/${id}/ask`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-
-test('health reports demo mode without an API key', async () => {
-  const { status, body } = await json(await fetch(`${ctx.base}/api/health`));
-  assert.equal(status, 200);
-  assert.deepEqual(body, { ok: true, mode: 'demo', model: null });
+let server, base;
+before(async () => {
+  const app = createApp({ rateLimit: { max: 0 }, clientDist: null });
+  await new Promise((r) => { server = app.listen(0, r); });
+  base = `http://localhost:${server.address().port}`;
 });
+after(() => server.close());
 
-test('security headers are set and x-powered-by is hidden', async () => {
-  const res = await fetch(`${ctx.base}/api/health`);
+const post = (body, raw = false) =>
+  fetch(`${base}/api/quizzes`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: raw ? body : JSON.stringify(body) });
+
+test('health reports demo mode and security headers are set', async () => {
+  const res = await fetch(`${base}/api/health`);
+  const body = await res.json();
+  assert.deepEqual(body, { ok: true, mode: 'demo', model: null });
   assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
   assert.equal(res.headers.get('referrer-policy'), 'no-referrer');
   assert.equal(res.headers.get('x-powered-by'), null);
 });
 
-test('upload: ingests the sample PDF (pages, chunks, metadata) and de-duplicates', async () => {
-  const res = await fetch(`${ctx.base}/api/documents`, { method: 'POST', body: pdfForm(samplePdf, 'Remote Work Policy.pdf') });
-  const body = await res.json();
+test('GET /api/topics lists the six demo topics and limits', async () => {
+  const body = await (await fetch(`${base}/api/topics`)).json();
+  assert.equal(body.topics.length, 6);
+  assert.ok(body.topics.every((t) => t.questions >= 12));
+  assert.deepEqual([body.limits.minCount, body.limits.maxCount], [3, 20]);
+});
+
+test('GET /api/topics/match answers 200 for known and unknown topics (no failed request for the UI)', async () => {
+  const hit = await fetch(`${base}/api/topics/match?q=${encodeURIComponent('javascrpit basics')}`);
+  assert.equal(hit.status, 200);
+  const hitBody = await hit.json();
+  assert.equal(hitBody.matched, true);
+  assert.equal(hitBody.topic, 'JavaScript');
+  for (const q of ['quantum basket weaving', '', '   ']) {
+    const miss = await fetch(`${base}/api/topics/match?q=${encodeURIComponent(q)}`);
+    assert.equal(miss.status, 200);
+    const body = await miss.json();
+    assert.equal(body.matched, false);
+    assert.match(body.message, /Demo mode only knows these topics/);
+    assert.equal(body.suggestions.length, 6);
+  }
+  assert.equal((await fetch(`${base}/api/topics/match`)).status, 200);
+  // the generation endpoint keeps its own 422 contract for direct API callers
+  assert.equal((await post({ topic: 'quantum basket weaving', difficulty: 'easy', count: 5 })).status, 422);
+});
+
+test('GET /api/topics exposes the minimum source length', async () => {
+  const { limits } = await (await fetch(`${base}/api/topics`)).json();
+  assert.equal(limits.minSourceChars, 60);
+});
+
+test('POST /api/quizzes returns a valid, shuffled quiz for a known topic', async () => {
+  const res = await post({ topic: 'JavaScript', difficulty: 'medium', count: 10, seed: 11 });
   assert.equal(res.status, 201);
-  assert.match(body.id, /^[a-f0-9]{12}$/);
-  assert.equal(body.name, 'Remote Work Policy.pdf');
-  assert.equal(body.pageCount, 6);
-  assert.ok(body.chunkCount >= 12);
-  assert.equal(body.pages, undefined, 'list/summary view does not carry page text');
-  sample = body;
-
-  const again = await json(await fetch(`${ctx.base}/api/documents`, { method: 'POST', body: pdfForm(samplePdf, 'copy.pdf') }));
-  assert.equal(again.status, 200);
-  assert.equal(again.body.id, sample.id);
-  assert.equal(again.body.duplicate, true);
+  const quiz = await res.json();
+  assert.equal(quiz.questions.length, 10);
+  assert.equal(quiz.source, 'demo-bank');
+  assert.equal(quiz.difficulty, 'medium');
+  for (const q of quiz.questions) {
+    assert.equal(q.options.length, 4);
+    assert.equal(new Set(q.options.map((o) => o.toLowerCase())).size, 4);
+    assert.ok(Number.isInteger(q.answerIndex) && q.answerIndex >= 0 && q.answerIndex < 4);
+    assert.ok(q.explanation.length > 5);
+  }
+  assert.ok(new Set(quiz.questions.map((q) => q.answerIndex)).size >= 2, 'answers are not all in one slot');
 });
 
-test('upload: validation errors are clear and use the right status codes', async () => {
-  const notPdf = await json(await fetch(`${ctx.base}/api/documents`, { method: 'POST', body: pdfForm(Buffer.from('hi'), 'notes.txt', 'text/plain') }));
-  assert.equal(notPdf.status, 415);
-  assert.match(notPdf.body.error, /only pdf/i);
-
-  const fake = await json(await fetch(`${ctx.base}/api/documents`, { method: 'POST', body: pdfForm(Buffer.from('not really a pdf'), 'fake.pdf') }));
-  assert.equal(fake.status, 415);
-
-  const none = await json(await fetch(`${ctx.base}/api/documents`, { method: 'POST', body: new FormData() }));
-  assert.equal(none.status, 400);
-  assert.equal(none.body.code, 'no_file');
-
-  const scanned = await json(await fetch(`${ctx.base}/api/documents`, { method: 'POST', body: pdfForm(await makePdf(['', '']), 'scan.pdf') }));
-  assert.equal(scanned.status, 422);
-  assert.match(scanned.body.error, /no extractable text/i);
-  assert.equal(scanned.body.code, 'no_text');
+test('POST /api/quizzes builds cloze questions from pasted source text', async () => {
+  const sourceText = 'The Moon orbits Earth at an average distance of 384,400 kilometres. Apollo 11 landed on the Moon in 1969, and Neil Armstrong was the first person to walk on its surface. The lunar gravity is about one sixth of the gravity on Earth. Tides on our planet are caused mainly by the gravitational pull of the Moon.';
+  const res = await post({ topic: 'Moon', sourceText, difficulty: 'easy', count: 4, seed: 1 });
+  assert.equal(res.status, 201);
+  const quiz = await res.json();
+  assert.equal(quiz.source, 'demo-cloze');
+  assert.ok(quiz.questions.length >= 3);
+  assert.ok(quiz.questions.every((q) => q.question.includes('_____')));
 });
 
-test('upload: files over 20 MB are rejected with 413', async () => {
-  const big = Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(MAX_UPLOAD_BYTES + 1024, 32)]);
-  const { status, body } = await json(await fetch(`${ctx.base}/api/documents`, { method: 'POST', body: pdfForm(big, 'big.pdf') }));
-  assert.equal(status, 413);
-  assert.match(body.error, /20 MB/);
+test('validation errors return 400 with a clear message', async () => {
+  for (const [body, re] of [
+    [{}, /topic or paste/],
+    [{ topic: 'JS', count: 1 }, /between 3 and 20/],
+    [{ topic: 'JS', difficulty: 'extreme' }, /Difficulty/],
+    [{ topic: 'x'.repeat(300) }, /too long/],
+    [{ sourceText: 'x'.repeat(25000) }, /Source text is too long/],
+  ]) {
+    const res = await post(body);
+    assert.equal(res.status, 400, JSON.stringify(body).slice(0, 40));
+    const json = await res.json();
+    assert.match(json.error, re);
+    assert.equal(json.code, 'invalid_request');
+  }
 });
 
-test('list, detail, file and suggestions endpoints', async () => {
-  const list = await json(await fetch(`${ctx.base}/api/documents`));
-  assert.equal(list.status, 200);
-  assert.equal(list.body.length, 1);
-  assert.equal(list.body[0].id, sample.id);
-
-  const detail = await json(await fetch(`${ctx.base}/api/documents/${sample.id}`));
-  assert.equal(detail.body.pages.length, 6);
-  assert.match(detail.body.pages[2].text, /\$600/);
-  assert.equal(detail.body.chunks, undefined);
-
-  const file = await fetch(`${ctx.base}/api/documents/${sample.id}/file`);
-  assert.equal(file.status, 200);
-  assert.equal(file.headers.get('content-type'), 'application/pdf');
-  assert.match(file.headers.get('content-disposition'), /^inline/);
-  assert.ok(Buffer.from(await file.arrayBuffer()).equals(samplePdf), 'serves the original bytes');
-
-  const sug = await json(await fetch(`${ctx.base}/api/documents/${sample.id}/suggestions`));
-  assert.equal(sug.body.mode, 'demo');
-  assert.ok(sug.body.questions.length >= 4);
-
-  assert.equal((await fetch(`${ctx.base}/api/documents/doesnotexist/file`)).status, 404);
-  assert.equal((await fetch(`${ctx.base}/api/documents/..%2F..%2Fetc/file`)).status, 404);
-});
-
-test('ask: streams sources, tokens, citations and a done event with real page numbers', async () => {
-  const res = await ask(sample.id, { question: 'How much is the home office stipend?' });
-  assert.equal(res.status, 200);
-  assert.match(res.headers.get('content-type'), /text\/event-stream/);
-  const events = await readSse(res);
-  const names = events.map((e) => e.event);
-  assert.equal(names[0], 'sources');
-  assert.ok(names.includes('token') && names.includes('citation'));
-  assert.equal(names[names.length - 1], 'done');
-
-  const sources = events[0].data.sources;
-  assert.ok(sources.length >= 1 && sources.length <= 6);
-  assert.equal(sources[0].page, 3);
-
-  const done = events[events.length - 1].data;
-  assert.equal(done.found, true);
-  assert.equal(done.mode, 'demo');
-  assert.ok(done.citations.length >= 1);
-  assert.equal(done.citations[0].n, 1);
-  assert.equal(done.citations[0].page, 3);
-  assert.match(done.citations.map((c) => c.quote).join(' '), /\$600/);
-  assert.ok(done.citations[0].terms.length >= 1);
-  assert.match(done.answer, /\[1\]/);
-  // streamed tokens add up to the final answer
-  const streamed = events.filter((e) => e.event === 'token').map((e) => e.data.text).join('');
-  assert.equal(streamed.trim(), done.answer);
-});
-
-test('ask: says it could not find the answer instead of guessing', async () => {
-  const events = await readSse(await ask(sample.id, { question: 'What is the capital of France?' }));
-  const done = events[events.length - 1].data;
-  assert.equal(done.found, false);
-  assert.deepEqual(done.citations, []);
-  assert.match(done.answer, /couldn't find that in the document/i);
-});
-
-test('ask: validation and not-found errors', async () => {
-  assert.equal((await ask(sample.id, { question: '   ' })).status, 400);
-  assert.equal((await ask(sample.id, {})).status, 400);
-  const long = await json(await ask(sample.id, { question: 'x'.repeat(1001) }));
-  assert.equal(long.status, 400);
-  assert.match(long.body.error, /too long/i);
-  assert.equal((await ask(sample.id, { question: 'hi', history: 'nope' })).status, 400);
-  assert.equal((await ask('abcdefabcdef', { question: 'hello' })).status, 404);
-  const bad = await fetch(`${ctx.base}/api/documents/${sample.id}/ask`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{oops' });
+test('malformed JSON and oversized bodies are handled by the central error handler', async () => {
+  const bad = await post('{not json', true);
   assert.equal(bad.status, 400);
+  assert.equal((await bad.json()).code, 'invalid_json');
+  const huge = await post(JSON.stringify({ topic: 'JS', sourceText: 'x'.repeat(300_000) }), true);
+  assert.equal(huge.status, 413);
+  assert.ok(!JSON.stringify(await huge.json()).includes('node_modules'), 'no stack traces');
 });
 
-test('ask: summary questions cite several pages', async () => {
-  const events = await readSse(await ask(sample.id, { question: 'Summarize this document' }));
-  const done = events[events.length - 1].data;
-  assert.ok(done.citations.length >= 4);
-  assert.ok(new Set(done.citations.map((c) => c.page)).size >= 4);
+test('unknown demo topic -> 422 with suggestions; unknown API route -> 404', async () => {
+  const res = await post({ topic: 'Medieval cooking', difficulty: 'easy', count: 5 });
+  assert.equal(res.status, 422);
+  const body = await res.json();
+  assert.equal(body.code, 'unknown_topic');
+  assert.ok(body.suggestions.includes('JavaScript'));
+  const nf = await fetch(`${base}/api/nope`);
+  assert.equal(nf.status, 404);
 });
 
-test('sample endpoint loads docs/sample.pdf', async () => {
-  const res = await json(await fetch(`${ctx.base}/api/documents/sample`, { method: 'POST' }));
-  assert.ok([200, 201].includes(res.status));
-  assert.equal(res.body.pageCount, 6);
+test('rate limiter returns 429 with Retry-After once the limit is exceeded', async () => {
+  const app = createApp({ rateLimit: { max: 2, windowMs: 60_000 }, clientDist: null });
+  const srv = await new Promise((r) => { const s = app.listen(0, () => r(s)); });
+  try {
+    const url = `http://localhost:${srv.address().port}/api/quizzes`;
+    const go = () => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ topic: 'Python', count: 3 }) });
+    assert.equal((await go()).status, 201);
+    assert.equal((await go()).status, 201);
+    const third = await go();
+    assert.equal(third.status, 429);
+    assert.ok(Number(third.headers.get('retry-after')) > 0);
+  } finally {
+    srv.close();
+  }
 });
 
-test('delete removes the document and its files; unknown API routes 404 as JSON', async () => {
-  const list = await (await fetch(`${ctx.base}/api/documents`)).json();
-  for (const d of list) assert.equal((await fetch(`${ctx.base}/api/documents/${d.id}`, { method: 'DELETE' })).status, 204);
-  assert.equal((await fetch(`${ctx.base}/api/documents/${sample.id}`)).status, 404);
-  assert.equal((await fetch(`${ctx.base}/api/documents/${sample.id}`, { method: 'DELETE' })).status, 404);
-  assert.equal(fs.existsSync(path.join(ctx.store.root, sample.id)), false);
-  assert.deepEqual(await (await fetch(`${ctx.base}/api/documents`)).json(), []);
-  const missing = await json(await fetch(`${ctx.base}/api/nope`));
-  assert.equal(missing.status, 404);
-  assert.ok(missing.body.error);
+test('generator failures become friendly JSON errors without leaking details', async () => {
+  const app = createApp({
+    rateLimit: { max: 0 }, clientDist: null,
+    generate: async () => { throw new Error('secret stack detail sk-ant-12345'); },
+  });
+  const srv = await new Promise((r) => { const s = app.listen(0, () => r(s)); });
+  try {
+    const res = await fetch(`http://localhost:${srv.address().port}/api/quizzes`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ topic: 'Python' }),
+    });
+    assert.equal(res.status, 502);
+    const text = await res.text();
+    assert.ok(!text.includes('sk-ant'));
+    assert.match(JSON.parse(text).error, /Something went wrong/);
+  } finally {
+    srv.close();
+  }
+});
+
+test('static hosting: SPA routes get index.html, but missing files and /api paths are real 404s', async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'quizforge-dist-'));
+  fs.writeFileSync(path.join(dir, 'index.html'), '<!doctype html><title>x</title>');
+  const app = createApp({ rateLimit: { max: 0 }, clientDist: dir });
+  const srv = await new Promise((r) => { const s = app.listen(0, () => r(s)); });
+  const b = `http://localhost:${srv.address().port}`;
+  try {
+    assert.equal((await fetch(`${b}/some/route`)).status, 200);
+    assert.equal((await fetch(`${b}/assets/missing.js`)).status, 404);
+    assert.equal((await fetch(`${b}/.env`)).status, 404);
+    const api = await fetch(`${b}/api/nope`);
+    assert.equal(api.status, 404);
+    assert.equal((await api.json()).code, 'not_found');
+  } finally {
+    srv.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

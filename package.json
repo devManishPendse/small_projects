@@ -1,12 +1,12 @@
 {
-  "name": "chat-with-pdf",
+  "name": "quiz-generator",
   "version": "1.0.0",
   "private": true,
-  "description": "DocTalk - chat with your PDF: upload a document and ask questions with page-level citations (React + Node.js + Claude)",
+  "description": "QuizForge - enter a topic (or paste notes) and get a validated multiple-choice quiz with answers, explanations, export and print (React + Node.js + Claude)",
   "license": "MIT",
   "scripts": {
     "setup": "npm install && npm --prefix server install && npm --prefix client install",
-    "dev": "concurrently -n api,web -c magenta,cyan \"npm:dev:server\" \"npm:dev:client\"",
+    "dev": "concurrently -n api,web -c yellow,cyan \"npm:dev:server\" \"npm:dev:client\"",
     "dev:server": "npm --prefix server run dev",
     "dev:client": "npm --prefix client run dev",
     "build": "npm --prefix client run build",
@@ -14,7 +14,7 @@
     "test": "npm --prefix server test"
   },
   "engines": {
-    "node": ">=18.11"
+    "node": "^20.19.0 || >=22.12.0"
   },
   "devDependencies": {
     "concurrently": "^8.2.2"
