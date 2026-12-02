@@ -4,9 +4,9 @@ import react from '@vitejs/plugin-react';
 export default defineConfig({
   plugins: [react()],
   server: {
-    port: 5179,
+    port: 5178,
     strictPort: true,
-    // Forward API calls (uploads, PDF files and the streaming SSE endpoint) to the Node server.
-    proxy: { '/api': 'http://localhost:3007' },
+    // Forward API calls to the Node server (same PORT variable the server reads; default 3006).
+    proxy: { '/api': `http://localhost:${process.env.PORT || 3006}` },
   },
 });

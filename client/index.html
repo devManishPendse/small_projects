@@ -3,16 +3,16 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="DocTalk - upload a PDF and ask questions. Every answer comes with page-level citations." />
+    <meta name="description" content="QuizForge turns any topic or pasted notes into a multiple-choice quiz with answers, explanations, export and print." />
     <meta name="color-scheme" content="light dark" />
-    <title>DocTalk - Chat with your PDF</title>
-    <link
-      rel="icon"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23e11d48'/%3E%3Cpath d='M10 7h8l5 5v13H10z' fill='white'/%3E%3Cpath d='M18 7v5h5z' fill='%23fecdd3'/%3E%3C/svg%3E"
-    />
+    <title>QuizForge - AI Quiz Generator</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23d97706'/%3E%3Cpath d='M9 16.5l4.5 4.5L23 11' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
     <script>
       // Apply the saved theme before first paint to avoid a flash.
-      try { var t = localStorage.getItem('doctalk:theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch (e) {}
+      try {
+        var t = localStorage.getItem('quizforge.theme');
+        if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
+      } catch (e) {}
     </script>
   </head>
   <body>
